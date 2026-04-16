@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>VOID_SCANNER // EXIF Privacy Analyzer</title>
+<meta name="description" content="Analyze, strip and protect your image and video metadata privacy with VOID_SCANNER — the deep EXIF privacy tool."/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&family=Space+Grotesk:wght@300;400;500;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<!-- Leaflet CSS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+        darkMode: "class",
+        theme: {
+            extend: {
+                colors: {
+                    "primary":               "#00ffee",
+                    "secondary":             "#ff00ff",
+                    "background":            "#070707",
+                    "surface":               "#131313",
+                    "surface-container":     "#201f1f",
+                    "surface-container-low": "#1c1b1b",
+                    "surface-container-high":"#2a2a2a",
+                    "surface-container-highest":"#353534",
+                    "outline":               "#839491",
+                    "outline-variant":       "#3a4a47",
+                    "on-background":         "#e5e2e1",
+                    "on-surface-variant":    "#b9cac7",
+                },
+                fontFamily: {
+                    "headline": ["Orbitron"],
+                    "body":     ["Space Grotesk"],
+                    "mono":     ["Share Tech Mono", "monospace"],
+                },
+                borderRadius: {
+                    "DEFAULT": "0px",
+                    "lg":      "0px",
+                    "xl":      "0px",
+                    "full":    "9999px"
+                },
+            },
+        },
+    }
+</script>
+<style>
+    body { background-color: #070707; overflow-x: hidden; cursor: none; }
+
+    /* ── Scanlines ── */
+    .scanlines {
+        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+        background:
+            linear-gradient(rgba(18,16,16,0) 50%, rgba(0,0,0,0.22) 50%),
+            linear-gradient(90deg, rgba(255,0,0,0.03), rgba(0,255,0,0.01), rgba(0,0,255,0.03));
+        background-size: 100% 3px, 3px 100%;
+        pointer-events: none; z-index: 100;
+    }
+
+    /* ── Custom cursor ── */
+    .custom-cursor {
+        width: 8px; height: 8px; background: #00ffee; border-radius: 50%;
+        position: fixed; pointer-events: none; z-index: 9999;
+        transform: translate(-50%, -50%);
+        box-shadow: 0 0 10px #00ffee, 0 0 20px #00ffee;
+        transition: transform 0.08s ease;
+    }
+    .cursor-ring {
+        width: 32px; height: 32px; border: 1px solid #ff00ff; border-radius: 50%;
+        position: fixed; pointer-events: none; z-index: 9998;
+        transform: translate(-50%, -50%);
+        transition: width 0.2s ease, height 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .cursor-ring.hovering {
+        width: 52px; height: 52px; border-color: #00ffee;
+        box-shadow: 0 0 15px #00ffee55; background: rgba(0,255,238,0.04);
+    }
+
+    /* ── Bulge / spotlight ── */
+    .bulge-overlay {
+        position: fixed; inset: 0; pointer-events: none; z-index: 1;
+        background: radial-gradient(circle 300px at 50% 50%, rgba(0,255,238,0.06) 0%, rgba(0,255,238,0.02) 40%, transparent 70%);
+    }
+
+    /* ── Corner brackets ── */
+    .corner-bracket { position: absolute; width: 10px; height: 10px; border-color: #00ffee; }
+    .bracket-tl { top: 0; left: 0; border-top: 2px solid; border-left: 2px solid; }
+    .bracket-tr { top: 0; right: 0; border-top: 2px solid; border-right: 2px solid; }
+    .bracket-bl { bottom: 0; left: 0; border-bottom: 2px solid; border-left: 2px solid; }
+    .bracket-br { bottom: 0; right: 0; border-bottom: 2px solid; border-right: 2px solid; }
+    .bracket-magenta { border-color: #ff00ff !important; }
+
+    .glow-cyan    { box-shadow: 0 0 18px rgba(0,255,238,0.3); }
+    .glow-magenta { box-shadow: 0 0 18px rgba(255,0,255,0.3); }
+
+    @keyframes pulseNeon {
+        from { text-shadow: 0 0 6px #ff00ff; }
+        to   { text-shadow: 0 0 24px #ff00ff, 0 0 40px rgba(255,0,255,0.4); }
+    }
+    .logo-pulse { animation: pulseNeon 2s infinite alternate; }
+
+    .risk-fill {
+        height: 100%; border-radius: 0;
+        transition: width 0.9s cubic-bezier(0.22,1,0.36,1);
+        box-shadow: 0 0 10px currentColor;
+    }
+
+    .fade-in { animation: fadeUp 0.55s ease forwards; opacity: 0; }
+    .fade-in:nth-child(2) { animation-delay: 0.08s; }
+    .fade-in:nth-child(3) { animation-delay: 0.16s; }
+    .fade-in:nth-child(4) { animation-delay: 0.24s; }
+    .fade-in:nth-child(5) { animation-delay: 0.32s; }
+    .fade-in:nth-child(6) { animation-delay: 0.40s; }
+    .fade-in:nth-child(7) { animation-delay: 0.48s; }
+    .fade-in:nth-child(8) { animation-delay: 0.56s; }
+    @keyframes fadeUp {
+        from { opacity: 0; transform: translateY(12px); }
+        to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .spinner {
+        display: inline-block; width: 12px; height: 12px;
+        border: 2px solid rgba(7,7,7,0.3); border-top-color: #070707;
+        border-radius: 50%; animation: spin 0.7s linear infinite;
+        margin-right: 8px; vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .nav-btn { position: relative; overflow: hidden; transition: all 0.3s ease; }
+    .nav-btn::after {
+        content: ''; position: absolute; inset: 0;
+        background: linear-gradient(120deg, transparent 30%, rgba(0,255,238,0.1) 50%, transparent 70%);
+        transform: translateX(-100%); transition: transform 0.5s ease;
+    }
+    .nav-btn:hover::after { transform: translateX(100%); }
+
+    .nav-active {
+        color: #00ffee !important; border-left: 3px solid #00ffee;
+        background: #0e0e0e; box-shadow: inset 0 0 20px rgba(0,255,238,0.05);
+    }
+
+    .terminal-pre {
+        background: #000; padding: 14px;
+        font-family: 'Share Tech Mono', monospace; font-size: 11px;
+        color: #00ff99; border-radius: 0; overflow-x: auto; line-height: 1.7;
+        border: 1px solid #00ff9922; height: 240px; overflow-y: auto;
+    }
+    .terminal-pre.danger { color: #ff00ff; border-color: #ff00ff22; }
+
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: #0d0d0d; }
+    ::-webkit-scrollbar-thumb { background: #ff00ff55; }
+
+    /* ── Leaflet dark overrides ── */
+    .leaflet-container { background: #070707 !important; }
+    .leaflet-control-attribution {
+        background: rgba(7,7,7,0.8) !important; color: #3a4a47 !important;
+        border-top: 1px solid #00ffee22 !important;
+    }
+    .leaflet-control-attribution a { color: #00ffee44 !important; }
+    .leaflet-control-zoom a {
+        background: #0d0d0d !important; color: #00ffee !important;
+        border-color: #00ffee33 !important;
+    }
+    .leaflet-control-zoom a:hover { background: #1c1b1b !important; }
+    .leaflet-popup-content-wrapper {
+        background: #0d0d0d !important; border: 1px solid #ff00ff !important;
+        border-radius: 0 !important; color: #00ffee !important;
+        box-shadow: 0 0 20px rgba(255,0,255,0.3) !important;
+    }
+    .leaflet-popup-tip { background: #ff00ff !important; }
+    @keyframes markerPulse {
+        0%   { box-shadow: 0 0 0 0 rgba(255,0,255,0.6); }
+        70%  { box-shadow: 0 0 0 16px rgba(255,0,255,0); }
+        100% { box-shadow: 0 0 0 0 rgba(255,0,255,0); }
+    }
+    .leaflet-marker-pulse { animation: markerPulse 1.8s ease infinite; }
+
+    /* ── Download button ── */
+    .download-btn {
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 12px 28px; background: #00ffee; color: #070707;
+        font-family: 'Orbitron', sans-serif; font-size: 12px; font-weight: 700;
+        letter-spacing: 0.1em; text-decoration: none; text-transform: uppercase;
+        margin-top: 16px; transition: all 0.3s ease; border-radius: 9999px;
+    }
+    .download-btn:hover {
+        background: #00bcd4; box-shadow: 0 0 28px #00ffee; transform: translateY(-2px);
+    }
+    .download-btn.magenta {
+        background: #ff00ff; color: #070707;
+    }
+    .download-btn.magenta:hover { background: #cc00cc; box-shadow: 0 0 28px #ff00ff; }
+
+    /* ── Toggle switch ── */
+    .toggle-wrapper { display: flex; align-items: center; justify-content: space-between; }
+    .toggle-label { font-family: 'Share Tech Mono', monospace; font-size: 11px; text-transform: uppercase; color: #839491; letter-spacing: 0.08em; }
+    .toggle { position: relative; display: inline-block; width: 44px; height: 22px; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider {
+        position: absolute; cursor: pointer; inset: 0;
+        background: #1c1b1b; border: 1px solid #3a4a47;
+        transition: 0.3s;
+    }
+    .toggle-slider:before {
+        content: ""; position: absolute; height: 14px; width: 14px;
+        left: 3px; bottom: 3px; background: #3a4a47; transition: 0.3s;
+    }
+    input:checked + .toggle-slider { background: rgba(0,255,238,0.15); border-color: #00ffee; }
+    input:checked + .toggle-slider:before { transform: translateX(22px); background: #00ffee; box-shadow: 0 0 8px #00ffee; }
+
+    /* ── Batch list row ── */
+    .batch-row {
+        display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+        background: #111; border: 1px solid #1c1b1b; margin-bottom: 6px;
+        font-family: 'Share Tech Mono', monospace; font-size: 11px;
+        transition: all 0.3s ease; position: relative; overflow: hidden;
+    }
+    .batch-row.scanning { border-color: #00ffee55; box-shadow: 0 0 12px rgba(0,255,238,0.1); }
+    .batch-row.done-low { border-color: #00ff6655; }
+    .batch-row.done-medium { border-color: #ffaa0055; }
+    .batch-row.done-high { border-color: #ff003355; }
+    .batch-row.done-critical { border-color: #ff000055; box-shadow: 0 0 14px rgba(255,0,0,0.2); }
+    .batch-row.error-row { border-color: #ff003322; opacity: 0.6; }
+    .batch-row-name { flex: 1; color: #839491; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .batch-row-status { color: #3a4a47; text-transform: uppercase; font-size: 10px; min-width: 90px; text-align: right; }
+    .batch-row-score { font-size: 14px; font-family: 'Orbitron', sans-serif; font-weight: 700; min-width: 36px; text-align: center; }
+    @keyframes scanPulse {
+        0%, 100% { opacity: 0.5; } 50% { opacity: 1; }
+    }
+    .batch-row.scanning .batch-row-status { color: #00ffee; animation: scanPulse 1s infinite; }
+
+    #bg-video {
+        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+        object-fit: cover; z-index: -1; opacity: 0.15;
+    }
+    .material-symbols-outlined {
+        font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+        vertical-align: middle; font-family: 'Material Symbols Outlined';
+    }
+
+    /* ── Mode-specific panels ── */
+    .mode-panel { display: none; }
+    .mode-panel.active { display: block; }
+
+    /* ── Video zone accent ── */
+    .video-drop-zone {
+        border-color: rgba(255,0,255,0.4) !important;
+    }
+    .video-drop-zone:hover {
+        border-color: #ff00ff !important;
+        box-shadow: 0 0 20px rgba(255,0,255,0.15) !important;
+    }
+
+    /* ── Batch upload progress bar ── */
+    .batch-progress {
+        height: 2px; background: #1c1b1b; margin-bottom: 16px; position: relative; overflow: hidden;
+    }
+    .batch-progress-fill {
+        height: 100%; background: #00ffee; width: 0%;
+        transition: width 0.4s ease; box-shadow: 0 0 8px #00ffee;
+    }
+    .batch-progress.active .batch-progress-fill::after {
+        content: ''; position: absolute; top: 0; right: 0; bottom: 0;
+        width: 60px; background: linear-gradient(90deg, transparent, rgba(0,255,238,0.4), transparent);
+        animation: shimmerProgress 1.5s infinite;
+    }
+    @keyframes shimmerProgress { 0% { transform: translateX(-100px); } 100% { transform: translateX(100vw); } }
+</style>
+</head>
+
+<body class="font-body text-on-background selection:bg-primary selection:text-background">
+
+<!-- Overlays -->
+<div class="scanlines"></div>
+<div class="custom-cursor" id="cursorDot"></div>
+<div class="cursor-ring"   id="cursorRing"></div>
+<div class="bulge-overlay" id="bulgeOverlay"></div>
+
+<video autoplay muted loop playsinline id="bg-video">
+    <source src="{{ url_for('static', filename='bg.mp4') }}" type="video/mp4">
+</video>
+
+<!-- ══════════════════════════════════════════════════════════
+     SIDEBAR
+════════════════════════════════════════════════════════════ -->
+<aside class="w-[260px] h-screen fixed left-0 top-0 border-r-2 border-[#ff00ff] shadow-[4px_0_20px_rgba(255,0,255,0.3)] bg-[#070707] flex flex-col py-8 z-50" id="sidebar">
+
+    <!-- Logo -->
+    <div class="px-6 mb-10 text-center">
+        <div class="text-xl font-black tracking-widest text-[#ff00ff] font-headline uppercase logo-pulse">
+            VOID_SCANNER
+        </div>
+        <div class="text-[9px] font-mono tracking-[0.3em] text-[#839491] opacity-70 mt-1 uppercase">
+            EXIF_PRIVACY_ANALYZER
+        </div>
+    </div>
+
+    <!-- Nav -->
+    <nav class="flex-1 px-0 space-y-1">
+        <button id="btn-analyze"
+                onclick="setMode('analyze', this)"
+                class="nav-btn nav-active w-full flex items-center gap-4 px-6 py-4 text-[#00ffee] font-headline tracking-widest text-xs uppercase text-left">
+            <span class="material-symbols-outlined">radar</span>
+            Analyze
+        </button>
+        <button id="btn-clean"
+                onclick="setMode('clean', this)"
+                class="nav-btn w-full flex items-center gap-4 px-6 py-4 text-[#839491] hover:text-[#00ffee] hover:bg-[#1c1b1b] font-headline tracking-widest text-xs uppercase text-left transition-all">
+            <span class="material-symbols-outlined">layers_clear</span>
+            Clean
+        </button>
+        <button id="btn-generate"
+                onclick="setMode('generate', this)"
+                class="nav-btn w-full flex items-center gap-4 px-6 py-4 text-[#839491] hover:text-[#00ffee] hover:bg-[#1c1b1b] font-headline tracking-widest text-xs uppercase text-left transition-all">
+            <span class="material-symbols-outlined">assessment</span>
+            Generate Report
+        </button>
+        <button id="btn-batch"
+                onclick="setMode('batch', this)"
+                class="nav-btn w-full flex items-center gap-4 px-6 py-4 text-[#839491] hover:text-[#00ffee] hover:bg-[#1c1b1b] font-headline tracking-widest text-xs uppercase text-left transition-all">
+            <span class="material-symbols-outlined">folder_zip</span>
+            Batch Upload
+        </button>
+        <button id="btn-video"
+                onclick="setMode('video', this)"
+                class="nav-btn w-full flex items-center gap-4 px-6 py-4 text-[#839491] hover:text-[#00ffee] hover:bg-[#1c1b1b] font-headline tracking-widest text-xs uppercase text-left transition-all">
+            <span class="material-symbols-outlined">videocam</span>
+            Video Scan
+        </button>
+    </nav>
+
+    <!-- Run button -->
+    <div class="px-6 mt-auto space-y-3">
+        <!-- Exiftool status badge -->
+        <div id="exiftoolBadge"
+             class="text-[9px] font-mono tracking-widest text-center uppercase py-1 border border-[#3a4a47]/50 text-[#3a4a47]">
+            CHECKING ENGINE...
+        </div>
+        <button id="runBtn"
+                onclick="runAction()"
+                class="w-full py-4 bg-[#00ffee] text-[#070707] font-headline font-bold text-xs tracking-widest hover:shadow-[0_0_24px_#00ffee] transition-all duration-300 uppercase">
+            🔍 Analyze
+        </button>
+    </div>
+</aside>
+
+<!-- ══════════════════════════════════════════════════════════
+     TOP BAR
+════════════════════════════════════════════════════════════ -->
+<header class="fixed top-0 right-0 left-[260px] z-40 flex justify-between items-center px-8 h-16 bg-[#070707]/80 backdrop-blur-xl border-b border-[#00ffee]/20 shadow-[0_4px_20px_rgba(0,255,238,0.08)]">
+    <div class="flex items-center gap-6">
+        <h1 class="text-base font-black text-[#00ffee] font-headline tracking-tighter uppercase">
+            METADATA_EXTRACTOR_V3.0
+        </h1>
+        <span class="text-[#00ffee] font-mono text-[10px] tracking-widest uppercase opacity-70">
+            STATUS_ACTIVE
+        </span>
+    </div>
+    <div class="flex items-center gap-4">
+        <div id="statusBadge"
+             class="font-mono text-[10px] tracking-widest text-[#839491] uppercase px-3 py-1 border border-[#839491]/30">
+            READY
+        </div>
+    </div>
+</header>
+
+<!-- ══════════════════════════════════════════════════════════
+     MAIN
+════════════════════════════════════════════════════════════ -->
+<main class="ml-[260px] pt-24 px-8 pb-16 min-h-screen relative z-10">
+
+    <!-- ── Single Image Upload Zone (analyze / clean / generate modes) ── -->
+    <div id="single-upload-panel" class="mode-panel active">
+        <div class="grid grid-cols-12 gap-8">
+
+            <!-- Upload Zone -->
+            <section class="col-span-8">
+                <div class="relative h-64 bg-[#1c1b1b] border-2 border-dashed border-[#00ffee]/40
+                            flex flex-col items-center justify-center
+                            hover:border-[#00ffee] hover:shadow-[0_0_20px_rgba(0,255,238,0.15)]
+                            transition-all duration-300 cursor-pointer group"
+                     onclick="document.getElementById('imageInput').click()"
+                     id="dropZone">
+                    <div class="corner-bracket bracket-tl"></div>
+                    <div class="corner-bracket bracket-tr"></div>
+                    <div class="corner-bracket bracket-bl"></div>
+                    <div class="corner-bracket bracket-br"></div>
+                    <span class="material-symbols-outlined text-6xl text-[#00ffee] mb-3 group-hover:scale-110 transition-transform">
+                        cloud_upload
+                    </span>
+                    <h2 class="font-headline text-lg text-[#00ffee] tracking-widest uppercase">
+                        DROP_TARGET_FILE
+                    </h2>
+                    <p class="font-mono text-[10px] text-[#839491] mt-2 uppercase tracking-tight">
+                        JPG · PNG · WEBP · HEIC (MAX 100MB)
+                    </p>
+                    <p id="fileName" class="font-mono text-xs text-[#00ffee] mt-3 tracking-widest"></p>
+                    <input type="file"
+                           id="imageInput"
+                           accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                           class="hidden"
+                           onchange="onFileSelected(this)"/>
+                </div>
+            </section>
+
+            <!-- Risk Placeholder Card -->
+            <section class="col-span-4" id="riskPlaceholder">
+                <div class="h-full bg-[#1c1b1b] p-6 relative border border-[#00ffee]/10 overflow-hidden flex flex-col">
+                    <div class="corner-bracket bracket-tl"></div>
+                    <h3 class="font-headline text-[10px] tracking-widest text-[#00ffee] mb-6 uppercase">
+                        THREAT_LEVEL_INDICATOR
+                    </h3>
+                    <div class="flex flex-col items-center justify-center flex-1 py-4 opacity-30">
+                        <div class="text-7xl font-headline font-black text-[#ff00ff]">--</div>
+                        <div class="font-mono text-[10px] text-[#ff00ff] mt-2 tracking-widest uppercase">
+                            AWAITING_SCAN
+                        </div>
+                    </div>
+                    <div class="mt-6">
+                        <div class="h-2 w-full bg-[#070707] border border-[#3a4a47]"></div>
+                    </div>
+                </div>
+            </section>
+
+        </div><!-- /grid -->
+
+        <!-- ── Clean Mode: Selective Scrub Panel ── -->
+        <div id="selective-panel" class="hidden mt-6">
+            <div class="bg-[#0d0d0d] border border-[#00ffee]/20 p-6 relative">
+                <div class="corner-bracket bracket-tl"></div>
+                <div class="corner-bracket bracket-br"></div>
+                <div class="flex items-center gap-3 mb-5 text-[#00ffee]">
+                    <span class="material-symbols-outlined">tune</span>
+                    <h3 class="font-headline text-[10px] tracking-widest uppercase">SELECTIVE_SCRUB_CONTROLS</h3>
+                    <span class="font-mono text-[9px] text-[#3a4a47] ml-auto border border-[#3a4a47]/50 px-2 py-0.5 uppercase tracking-widest">
+                        Toggle what to strip
+                    </span>
+                </div>
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="toggle-wrapper">
+                        <span class="toggle-label">🛰 GPS Location</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="tog-gps" checked/>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="toggle-wrapper">
+                        <span class="toggle-label">📷 Device Info (Make/Model)</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="tog-device" checked/>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="toggle-wrapper">
+                        <span class="toggle-label">🕐 Timestamps</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="tog-timestamp" checked/>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="toggle-wrapper">
+                        <span class="toggle-label">🔢 Serial Numbers</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="tog-serial" checked/>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+                <p class="font-mono text-[9px] text-[#3a4a47] mt-4 uppercase tracking-widest">
+                    ▸ Powered by exiftool — surgical-level tag control.
+                    Uncheck any item to <span class="text-[#00ffee]">keep</span> that data in your image.
+                </p>
+            </div>
+        </div>
+    </div><!-- /single-upload-panel -->
+
+    <!-- ── Batch Upload Panel ── -->
+    <div id="batch-upload-panel" class="mode-panel">
+        <div class="grid grid-cols-12 gap-8">
+            <section class="col-span-12">
+                <div class="relative bg-[#1c1b1b] border-2 border-dashed border-[#00ffee]/40
+                            flex flex-col items-center justify-center py-14
+                            hover:border-[#00ffee] hover:shadow-[0_0_20px_rgba(0,255,238,0.15)]
+                            transition-all duration-300 cursor-pointer group"
+                     onclick="document.getElementById('batchInput').click()"
+                     id="batchDropZone">
+                    <div class="corner-bracket bracket-tl"></div>
+                    <div class="corner-bracket bracket-tr"></div>
+                    <div class="corner-bracket bracket-bl"></div>
+                    <div class="corner-bracket bracket-br"></div>
+                    <span class="material-symbols-outlined text-6xl text-[#00ffee] mb-3 group-hover:scale-110 transition-transform">
+                        folder_open
+                    </span>
+                    <h2 class="font-headline text-lg text-[#00ffee] tracking-widest uppercase">
+                        BATCH_DROP_ZONE
+                    </h2>
+                    <p class="font-mono text-[10px] text-[#839491] mt-2 uppercase">
+                        Select up to 20 images · All formats supported
+                    </p>
+                    <p id="batchFileCount" class="font-mono text-sm text-[#00ffee] mt-3 tracking-widest"></p>
+                    <input type="file"
+                           id="batchInput"
+                           accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                           multiple
+                           class="hidden"
+                           onchange="onBatchFilesSelected(this)"/>
+                </div>
+            </section>
+        </div>
+
+        <!-- Batch file list -->
+        <div id="batchList" class="mt-6 hidden">
+            <div class="flex items-center justify-between mb-3">
+                <div class="font-headline text-[10px] tracking-widest text-[#00ffee] uppercase">
+                    QUEUED_FILES
+                </div>
+                <div id="batchCountBadge" class="font-mono text-[10px] text-[#839491] uppercase"></div>
+            </div>
+            <div class="batch-progress" id="batchProgress">
+                <div class="batch-progress-fill" id="batchProgressFill"></div>
+            </div>
+            <div id="batchRows"></div>
+        </div>
+    </div><!-- /batch-upload-panel -->
+
+    <!-- ── Video Scan Panel ── -->
+    <div id="video-upload-panel" class="mode-panel">
+        <div class="grid grid-cols-12 gap-8">
+            <section class="col-span-8">
+                <div class="relative h-64 bg-[#1c1b1b] border-2 border-dashed border-[#ff00ff]/40
+                            video-drop-zone
+                            flex flex-col items-center justify-center
+                            transition-all duration-300 cursor-pointer group"
+                     onclick="document.getElementById('videoInput').click()"
+                     id="videoDropZone">
+                    <div class="corner-bracket bracket-tl bracket-magenta"></div>
+                    <div class="corner-bracket bracket-tr bracket-magenta"></div>
+                    <div class="corner-bracket bracket-bl bracket-magenta"></div>
+                    <div class="corner-bracket bracket-br bracket-magenta"></div>
+                    <span class="material-symbols-outlined text-6xl text-[#ff00ff] mb-3 group-hover:scale-110 transition-transform">
+                        videocam
+                    </span>
+                    <h2 class="font-headline text-lg text-[#ff00ff] tracking-widest uppercase">
+                        DROP_VIDEO_FILE
+                    </h2>
+                    <p class="font-mono text-[10px] text-[#839491] mt-2 uppercase tracking-tight">
+                        MP4 · MOV · M4V (MAX 100MB)
+                    </p>
+                    <p id="videoFileName" class="font-mono text-xs text-[#ff00ff] mt-3 tracking-widest"></p>
+                    <input type="file"
+                           id="videoInput"
+                           accept="video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v"
+                           class="hidden"
+                           onchange="onVideoSelected(this)"/>
+                </div>
+            </section>
+
+            <section class="col-span-4">
+                <div class="h-full bg-[#1c1b1b] p-6 relative border border-[#ff00ff]/10 overflow-hidden flex flex-col">
+                    <div class="corner-bracket bracket-tl bracket-magenta"></div>
+                    <h3 class="font-headline text-[10px] tracking-widest text-[#ff00ff] mb-4 uppercase">
+                        VIDEO_METADATA_RISKS
+                    </h3>
+                    <div class="space-y-3 font-mono text-[10px] text-[#839491] uppercase leading-relaxed">
+                        <p>› GPS coordinates in MOV/MP4 containers</p>
+                        <p>› iPhone/Android device fingerprinting</p>
+                        <p>› Creation timestamps & timezone data</p>
+                        <p>› Encoder software version leaks</p>
+                        <p>› Apple QuickTime metadata atoms</p>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div><!-- /video-upload-panel -->
+
+    <!-- ── Dynamic Output ── -->
+    <div id="output" class="mt-0"></div>
+
+</main><!-- /main -->
+
+<!-- ══════════════════════════════════════════════════════════
+     SCRIPTS
+════════════════════════════════════════════════════════════ -->
+<script>
+/* ─── Cursor + Bulge ─────────────────────────────────────── */
+const dot   = document.getElementById("cursorDot");
+const ring  = document.getElementById("cursorRing");
+const bulge = document.getElementById("bulgeOverlay");
+
+let mouseX = window.innerWidth  / 2;
+let mouseY = window.innerHeight / 2;
+let ringX  = mouseX, ringY = mouseY;
+
+document.addEventListener("mousemove", e => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+    dot.style.left = mouseX + "px";
+    dot.style.top  = mouseY + "px";
+    bulge.style.background = `radial-gradient(circle 300px at ${mouseX}px ${mouseY}px,
+        rgba(0,255,238,0.07) 0%, rgba(0,255,238,0.03) 40%, transparent 70%)`;
+});
+
+(function animateRing() {
+    ringX += (mouseX - ringX) * 0.12;
+    ringY += (mouseY - ringY) * 0.12;
+    ring.style.left = ringX + "px";
+    ring.style.top  = ringY + "px";
+    requestAnimationFrame(animateRing);
+})();
+
+document.addEventListener("mouseover", e => {
+    if (e.target.closest("button, a, input, label")) ring.classList.add("hovering");
+});
+document.addEventListener("mouseout", e => {
+    if (e.target.closest("button, a, input, label")) ring.classList.remove("hovering");
+});
+
+/* ─── Drag-and-drop on single image upload zone ── */
+const dropZone = document.getElementById("dropZone");
+dropZone.addEventListener("dragover", e => {
+    e.preventDefault();
+    dropZone.classList.add("border-[#00ffee]", "shadow-[0_0_20px_rgba(0,255,238,0.15)]");
+});
+dropZone.addEventListener("dragleave", () => {
+    dropZone.classList.remove("border-[#00ffee]", "shadow-[0_0_20px_rgba(0,255,238,0.15)]");
+});
+dropZone.addEventListener("drop", e => {
+    e.preventDefault();
+    dropZone.classList.remove("border-[#00ffee]");
+    const file = e.dataTransfer.files[0];
+    if (file) {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        document.getElementById("imageInput").files = dt.files;
+        onFileSelected(document.getElementById("imageInput"));
+    }
+});
+
+/* ─── Drag-and-drop on batch zone ── */
+const batchDropZone = document.getElementById("batchDropZone");
+batchDropZone.addEventListener("dragover", e => {
+    e.preventDefault();
+    batchDropZone.classList.add("border-[#00ffee]");
+});
+batchDropZone.addEventListener("dragleave", () => {
+    batchDropZone.classList.remove("border-[#00ffee]");
+});
+batchDropZone.addEventListener("drop", e => {
+    e.preventDefault();
+    batchDropZone.classList.remove("border-[#00ffee]");
+    const batchIn = document.getElementById("batchInput");
+    const dt = new DataTransfer();
+    [...e.dataTransfer.files].forEach(f => dt.items.add(f));
+    batchIn.files = dt.files;
+    onBatchFilesSelected(batchIn);
+});
+
+/* ─── Drag-and-drop on video zone ── */
+const videoDropZone = document.getElementById("videoDropZone");
+videoDropZone.addEventListener("dragover", e => {
+    e.preventDefault();
+    videoDropZone.classList.add("border-[#ff00ff]");
+});
+videoDropZone.addEventListener("dragleave", () => {
+    videoDropZone.classList.remove("border-[#ff00ff]");
+});
+videoDropZone.addEventListener("drop", e => {
+    e.preventDefault();
+    videoDropZone.classList.remove("border-[#ff00ff]");
+    const file = e.dataTransfer.files[0];
+    if (file) {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        document.getElementById("videoInput").files = dt.files;
+        onVideoSelected(document.getElementById("videoInput"));
+    }
+});
+
+/* ─── File selected feedback ─────────────────────────────── */
+function onFileSelected(input) {
+    const name = input.files[0]?.name || "";
+    document.getElementById("fileName").textContent = name ? `[ ${name} ]` : "";
+}
+function onVideoSelected(input) {
+    const name = input.files[0]?.name || "";
+    document.getElementById("videoFileName").textContent = name ? `[ ${name} ]` : "";
+}
+function onBatchFilesSelected(input) {
+    const n = input.files.length;
+    document.getElementById("batchFileCount").textContent = n ? `[ ${n} file${n !== 1 ? "s" : ""} selected ]` : "";
+    if (n > 0) {
+        document.getElementById("batchList").classList.remove("hidden");
+        const rows = document.getElementById("batchRows");
+        rows.innerHTML = "";
+        [...input.files].forEach((file, i) => {
+            rows.innerHTML += `
+                <div class="batch-row" id="brow-${i}">
+                    <div class="batch-row-score text-[#3a4a47]" id="bscore-${i}">--</div>
+                    <div class="batch-row-name">${escapeHtml(file.name)}</div>
+                    <div class="batch-row-status" id="bstatus-${i}">QUEUED</div>
+                </div>`;
+        });
+        document.getElementById("batchCountBadge").textContent = `${n} file${n !== 1 ? "s" : ""} queued`;
+    }
+}
+
+/* ─── Status badge ───────────────────────────────────────── */
+function setStatus(text, color = "#839491") {
+    const badge = document.getElementById("statusBadge");
+    badge.textContent = text;
+    badge.style.color       = color;
+    badge.style.borderColor = color + "55";
+}
+</script>
+
+<!-- Your main script -->
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+
+</body>
+</html>
